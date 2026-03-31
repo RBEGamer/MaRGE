@@ -36,11 +36,14 @@ PROGRESS_PLOT_EVERY = 1
 SCAN_STATE_FILENAME = "scan_state.json"
 REFERENCE_IMPEDANCE_OHM = 50.0
 
-ROUTE_TO_VNA_PIN = Pin.A5
-MATCH_CAPS: tuple[Pin, ...] = (Pin.D10, Pin.D11, Pin.D12, Pin.D13, Pin.A4)
-TUNE_CAPS: tuple[Pin, ...] = (Pin.D5, Pin.D6, Pin.D7, Pin.D8, Pin.D9)
-SERIES_CAPS: tuple[Pin, ...] = (Pin.A1, Pin.A2, Pin.D2, Pin.D3, Pin.D4)
+ROUTE_RX_TO_AUTOTUNE_BOARD = Pin.A0 # Routes the RX to the Autotuner Board
+ROUTE_TO_VNA_PIN = Pin.A1 # Routes Coil to VNA instead of the RX path 1/HIGH means the coil is connected to the VNA for measurement, 0/LOW means the coil is connected to the RX path for normal operation
+MATCH_CAPS: tuple[Pin, ...] = (Pin.D13, Pin.A4, Pin.A5, Pin.A3, Pin.A2) # CM1..CM5 Matching Capacitors 
+TUNE_CAPS: tuple[Pin, ...] = (Pin.D8, Pin.D9, Pin.D10, Pin.D11, Pin.D12) # CT1..CT5 Tuning Capacitors
+SERIES_CAPS: tuple[Pin, ...] = (Pin.D2, Pin.D3, Pin.D4, Pin.D5, Pin.D6) # CS1..CS5 Series Capacitors   
 SCAN_PINS: tuple[Pin, ...] = MATCH_CAPS + TUNE_CAPS + SERIES_CAPS
+
+
 
 
 @dataclass(frozen=True)
@@ -383,6 +386,20 @@ def capture_once(
     return nanovna.capture(start_hz=f_start_hz, stop_hz=f_stop_hz, points=n_points)
 
 
+def config_satisfies_requirements(
+    *,
+    match_mask: int,
+    series_mask: int,
+    require_match_nonzero: bool,
+    require_series_nonzero: bool,
+) -> bool:
+    if require_match_nonzero and match_mask == 0:
+        return False
+    if require_series_nonzero and series_mask == 0:
+        return False
+    return True
+
+
 def scan_all_configs(
     *,
     relais: GPIODevice,
@@ -414,11 +431,19 @@ def scan_all_configs(
         with results_path.open("r", newline="", encoding="utf-8") as handle:
             reader = csv.DictReader(handle)
             for row in reader:
-                last_completed = (
+                completed_config = (
                     int(row["match_mask"]),
                     int(row["tune_mask"]),
                     int(row["series_mask"]),
                 )
+                if not config_satisfies_requirements(
+                    match_mask=completed_config[0],
+                    series_mask=completed_config[2],
+                    require_match_nonzero=require_match_nonzero,
+                    require_series_nonzero=require_series_nonzero,
+                ):
+                    continue
+                last_completed = completed_config
                 done_set.add(last_completed)
 
     total_configs = count_configs(
@@ -628,7 +653,7 @@ def main() -> None:
             n_points=N_POINTS,
             f0_hz=F0_HZ,
             require_match_nonzero=True,
-            require_series_nonzero=False,
+            require_series_nonzero=True,
             settle_s=SETTLE_S,
             resume=True,
         )
